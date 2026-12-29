@@ -1218,8 +1218,11 @@ export default class NotificationBackground {
             commandToRetry: {
               message: {
                 command: message.command,
+                cipherId: message.cipherId,
                 edit: message.edit,
                 folder: message.folder,
+                organizationId: message.organizationId,
+                collectionIds: message.collectionIds,
               },
               [RETRY_SENDER]: sender,
             },
@@ -1230,7 +1233,15 @@ export default class NotificationBackground {
       return;
     }
 
-    await this.saveOrUpdateCredentials(tab, message.cipherId, message?.edit, message.folder);
+    await this.saveOrUpdateCredentials(
+      tab,
+      message.cipherId,
+      message?.edit,
+      message.folder,
+      false,
+      message.organizationId,
+      message.collectionIds,
+    );
   }
 
   async handleCipherUpdateRepromptResponse(message: NotificationBackgroundExtensionMessage) {
@@ -1252,8 +1263,12 @@ export default class NotificationBackground {
    * notification queue that is associated with the specified tab.
    *
    * @param tab - The tab to save or update credentials for
+   * @param cipherId - The existing cipher ID when updating a login
    * @param edit - Identifies if the credentials should be edited or simply added
    * @param folderId - The folder to add the cipher to
+   * @param skipReprompt - Whether master password reprompt verification has already succeeded
+   * @param organizationId - Optional organization ID for saving directly to an org vault
+   * @param collectionIds - Optional writable collection IDs required for direct org saves
    */
   private async saveOrUpdateCredentials(
     tab: chrome.tabs.Tab,
@@ -1261,6 +1276,8 @@ export default class NotificationBackground {
     edit?: boolean,
     folderId?: string,
     skipReprompt: boolean = false,
+    organizationId?: string,
+    collectionIds?: string[],
   ) {
     const resolvedEdit = edit ?? false;
     for (let i = this.notificationQueue.length - 1; i >= 0; i--) {
@@ -1346,7 +1363,31 @@ export default class NotificationBackground {
           : undefined;
       const newCipher = this.convertAddLoginQueueMessageToCipherView(queueMessage, folderId);
 
-      if (resolvedEdit) {
+      let forceEdit = resolvedEdit;
+      const individualVaultDisallowed = await this.removeIndividualVault();
+
+      if (organizationId) {
+        const validOrgs = await this.getOrgData();
+        const orgIsValid = validOrgs.some((org) => org.id === organizationId);
+        if (orgIsValid) {
+          newCipher.organizationId = organizationId;
+          const writableCollections = await this.getWritableCollections(organizationId);
+          const validCollectionIds = (collectionIds ?? []).filter((id) =>
+            writableCollections.some((c) => c.id === id),
+          );
+          if (validCollectionIds.length > 0) {
+            newCipher.collectionIds = validCollectionIds;
+          } else {
+            forceEdit = true;
+          }
+        } else {
+          forceEdit = true;
+        }
+      } else if (individualVaultDisallowed) {
+        forceEdit = true;
+      }
+
+      if (forceEdit) {
         await this.editItem(newCipher, activeUserId, tab);
         await BrowserApi.tabSendMessage(tab, { command: "closeNotificationBar" });
         return;

@@ -480,7 +480,7 @@ describe("NotificationBar default owner, org switching, and save handling", () =
     expect(selectedCollection.get()).toBe("col-a");
   });
 
-  it("forwards selected org and collection to popout on save, and omits collectionIds when collection is 0", async () => {
+  it("saves directly via bgSaveCipher when org and collection are selected, and opens popout when collection is 0", async () => {
     setupChromeMessages({
       defaultOwner: { organizationId: "org-a", collectionId: "col-1" },
       collectionsByOrg: {
@@ -499,9 +499,10 @@ describe("NotificationBar default owner, org switching, and save handling", () =
 
     expect(sendMessageMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        command: "bgOpenAddEditVaultItemPopout",
+        command: "bgSaveCipher",
         organizationId: "org-a",
         collectionIds: ["col-1"],
+        edit: false,
       }),
       expect.any(Function),
     );
@@ -510,14 +511,13 @@ describe("NotificationBar default owner, org switching, and save handling", () =
     selectedCollection.set("0");
     handleSaveAction({ preventDefault: jest.fn() } as unknown as Event);
 
-    const popoutCall = sendMessageMock.mock.calls.find(
-      ([msg]) => msg.command === "bgOpenAddEditVaultItemPopout",
-    )?.[0];
-    expect(popoutCall).toMatchObject({
-      command: "bgOpenAddEditVaultItemPopout",
-      organizationId: "org-a",
-    });
-    expect(popoutCall.collectionIds).toBeUndefined();
+    expect(sendMessageMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: "bgOpenAddEditVaultItemPopout",
+        organizationId: "org-a",
+      }),
+      expect.any(Function),
+    );
   });
 
   it("handles errors during vault change collection fetch without leaving a stale collection", async () => {

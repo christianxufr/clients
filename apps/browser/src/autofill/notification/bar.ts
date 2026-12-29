@@ -422,9 +422,16 @@ function handleSaveAction(e: Event) {
     selectedCollection.length > 1;
 
   if (isOrgSelected) {
+    if (hasSelectedCollection) {
+      e.preventDefault();
+      sendSaveCipherMessage(selectedCipher, false, selectedFolder, selectedVault, [
+        selectedCollection,
+      ]);
+      return;
+    }
+
     openAddEditVaultItemPopout(e, {
       organizationId: selectedVault,
-      ...(hasSelectedCollection ? { collectionIds: [selectedCollection] } : {}),
       ...(selectedFolder?.length > 1 ? { folder: selectedFolder } : {}),
     });
     handleCloseNotification(e);
@@ -438,12 +445,20 @@ function handleSaveAction(e: Event) {
   }
 }
 
-function sendSaveCipherMessage(cipherId: CipherView["id"] | null, edit: boolean, folder?: string) {
+function sendSaveCipherMessage(
+  cipherId: CipherView["id"] | null,
+  edit: boolean,
+  folder?: string,
+  organizationId?: string,
+  collectionIds?: string[],
+) {
   sendPlatformMessage({
     command: "bgSaveCipher",
     cipherId,
     folder,
     edit,
+    ...(organizationId ? { organizationId } : {}),
+    ...(collectionIds?.length ? { collectionIds } : {}),
   });
 }
 

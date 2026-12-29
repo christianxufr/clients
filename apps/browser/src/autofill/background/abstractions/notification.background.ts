@@ -94,8 +94,11 @@ export type LockedVaultPendingNotificationsData = {
     message: {
       command: string;
       contextMenuOnClickData?: chrome.contextMenus.OnClickData;
+      cipherId?: string | null;
       folder?: string;
       edit?: boolean;
+      organizationId?: string;
+      collectionIds?: string[];
     };
     [RETRY_SENDER]?: chrome.runtime.MessageSender;
   };

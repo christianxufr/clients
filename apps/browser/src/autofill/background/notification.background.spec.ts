@@ -505,6 +505,245 @@ describe("NotificationBackground", () => {
     });
   });
 
+  describe("saveOrUpdateCredentials direct organization save", () => {
+    beforeEach(() => {
+      jest.spyOn(BrowserApi, "tabSendMessage").mockResolvedValue(undefined);
+      jest.spyOn(BrowserApi, "tabSendMessageData").mockResolvedValue(undefined);
+    });
+
+    it("saves directly to an organization and writable collection without opening popout", async () => {
+      const tab = createChromeTabMock({ id: 77, url: "https://example.com/login" });
+      notificationBackground["notificationQueue"] = [
+        {
+          type: NotificationType.AddLogin,
+          domain: "example.com",
+          tab,
+          launchTimestamp: Date.now(),
+          expires: new Date(Date.now() + 60_000),
+          wasVaultLocked: false,
+          data: {
+            username: "alice@example.com",
+            password: "secret",
+            uri: "https://example.com/login",
+          },
+        },
+      ];
+      organizationService.organizations$.mockReturnValue(
+        of([
+          {
+            id: "org-1",
+            name: "Family",
+            enabled: true,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
+            productTierType: ProductTierType.Families,
+          } as Organization,
+        ]),
+      );
+      collectionService.decryptedCollections$.mockReturnValue(
+        of([
+          Object.assign(
+            new CollectionView({
+              id: "col-1" as CollectionId,
+              name: "Shared",
+              organizationId: "org-1" as OrganizationId,
+            }),
+            {
+              assigned: true,
+              readOnly: false,
+            },
+          ),
+        ]),
+      );
+      cipherService.createWithServer.mockResolvedValue({ id: "created-1" } as CipherView);
+      const editItemSpy = jest.spyOn(notificationBackground as any, "editItem");
+
+      await notificationBackground["saveOrUpdateCredentials"](
+        tab,
+        "",
+        false,
+        undefined,
+        false,
+        "org-1",
+        ["col-1"],
+      );
+
+      expect(editItemSpy).not.toHaveBeenCalled();
+      expect(cipherService.createWithServer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: "org-1",
+          collectionIds: ["col-1"],
+        }),
+        expect.any(String),
+      );
+    });
+
+    it("falls back to editItem popout when the requested collection is read-only", async () => {
+      const tab = createChromeTabMock({ id: 78, url: "https://example.com/login" });
+      notificationBackground["notificationQueue"] = [
+        {
+          type: NotificationType.AddLogin,
+          domain: "example.com",
+          tab,
+          launchTimestamp: Date.now(),
+          expires: new Date(Date.now() + 60_000),
+          wasVaultLocked: false,
+          data: {
+            username: "alice@example.com",
+            password: "secret",
+            uri: "https://example.com/login",
+          },
+        },
+      ];
+      organizationService.organizations$.mockReturnValue(
+        of([
+          {
+            id: "org-1",
+            name: "Family",
+            enabled: true,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
+            productTierType: ProductTierType.Families,
+          } as Organization,
+        ]),
+      );
+      collectionService.decryptedCollections$.mockReturnValue(
+        of([
+          Object.assign(
+            new CollectionView({
+              id: "col-ro" as CollectionId,
+              name: "ReadOnly",
+              organizationId: "org-1" as OrganizationId,
+            }),
+            {
+              assigned: true,
+              readOnly: true,
+            },
+          ),
+        ]),
+      );
+      const editItemSpy = jest
+        .spyOn(notificationBackground as any, "editItem")
+        .mockResolvedValue(undefined);
+
+      await notificationBackground["saveOrUpdateCredentials"](
+        tab,
+        "",
+        false,
+        undefined,
+        false,
+        "org-1",
+        ["col-ro"],
+      );
+
+      expect(cipherService.createWithServer).not.toHaveBeenCalled();
+      expect(editItemSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ organizationId: "org-1" }),
+        expect.any(String),
+        tab,
+      );
+    });
+
+    it("falls back to editItem popout when the requested organization is invalid or disabled", async () => {
+      const tab = createChromeTabMock({ id: 79, url: "https://example.com/login" });
+      notificationBackground["notificationQueue"] = [
+        {
+          type: NotificationType.AddLogin,
+          domain: "example.com",
+          tab,
+          launchTimestamp: Date.now(),
+          expires: new Date(Date.now() + 60_000),
+          wasVaultLocked: false,
+          data: {
+            username: "alice@example.com",
+            password: "secret",
+            uri: "https://example.com/login",
+          },
+        },
+      ];
+      organizationService.organizations$.mockReturnValue(
+        of([
+          {
+            id: "org-disabled",
+            name: "Disabled",
+            enabled: false,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
+            productTierType: ProductTierType.Families,
+          } as Organization,
+        ]),
+      );
+      const editItemSpy = jest
+        .spyOn(notificationBackground as any, "editItem")
+        .mockResolvedValue(undefined);
+
+      await notificationBackground["saveOrUpdateCredentials"](
+        tab,
+        "",
+        false,
+        undefined,
+        false,
+        "org-disabled",
+        ["col-1"],
+      );
+
+      expect(cipherService.createWithServer).not.toHaveBeenCalled();
+      expect(editItemSpy).toHaveBeenCalled();
+    });
+
+    it("falls back to editItem popout when organizationId is valid but collectionIds is empty", async () => {
+      const tab = createChromeTabMock({ id: 80, url: "https://example.com/login" });
+      notificationBackground["notificationQueue"] = [
+        {
+          type: NotificationType.AddLogin,
+          domain: "example.com",
+          tab,
+          launchTimestamp: Date.now(),
+          expires: new Date(Date.now() + 60_000),
+          wasVaultLocked: false,
+          data: {
+            username: "alice@example.com",
+            password: "secret",
+            uri: "https://example.com/login",
+          },
+        },
+      ];
+      organizationService.organizations$.mockReturnValue(
+        of([
+          {
+            id: "org-1",
+            name: "Family",
+            enabled: true,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
+            productTierType: ProductTierType.Families,
+          } as Organization,
+        ]),
+      );
+      collectionService.decryptedCollections$.mockReturnValue(of([]));
+      const editItemSpy = jest
+        .spyOn(notificationBackground as any, "editItem")
+        .mockResolvedValue(undefined);
+
+      await notificationBackground["saveOrUpdateCredentials"](
+        tab,
+        "",
+        false,
+        undefined,
+        false,
+        "org-1",
+        [],
+      );
+
+      expect(cipherService.createWithServer).not.toHaveBeenCalled();
+      expect(editItemSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ organizationId: "org-1" }),
+        expect.any(String),
+        tab,
+      );
+    });
+  });
+
   describe("getDefaultItemOwner and getCollectionData", () => {
     it("returns stored default organization and collection IDs via bgGetDefaultItemOwner", async () => {
       vaultSettingsService.defaultItemOrganizationId$ = of("org-1" as OrganizationId);
@@ -560,6 +799,42 @@ describe("NotificationBackground", () => {
           isDefaultCollection: true,
         },
       ]);
+    });
+
+    it("preserves organizationId and collectionIds in locked-vault retry payload", async () => {
+      const tab = createChromeTabMock({ id: 81, url: "https://example.com/login" });
+      const sender = mock<chrome.runtime.MessageSender>({ tab });
+      activeAccountStatusMock$.next(AuthenticationStatus.Locked);
+      jest
+        .spyOn(notificationBackground as any, "openUnlockPopout")
+        .mockImplementation(async (_tab: unknown, cb: () => void) => cb());
+      const sendSpy = jest.spyOn(intraprocessMessageSender, "send");
+
+      await notificationBackground["handleSaveCipherMessage"](
+        {
+          command: "bgSaveCipher",
+          cipherId: null,
+          edit: false,
+          organizationId: "org-1",
+          collectionIds: ["col-2"],
+        },
+        sender,
+      );
+
+      expect(sendSpy).toHaveBeenCalledWith(
+        ADD_TO_LOCKED_VAULT_PENDING_NOTIFICATIONS,
+        expect.objectContaining({
+          data: expect.objectContaining({
+            commandToRetry: expect.objectContaining({
+              message: expect.objectContaining({
+                command: "bgSaveCipher",
+                organizationId: "org-1",
+                collectionIds: ["col-2"],
+              }),
+            }),
+          }),
+        }),
+      );
     });
   });
 
