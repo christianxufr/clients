@@ -3,6 +3,7 @@ import { EMPTY, filter, firstValueFrom, switchMap, map, of } from "rxjs";
 import { CollectionService } from "@bitwarden/admin-console/common";
 import {
   getOrganizationById,
+  isConfirmedEnabledMemberOrg,
   OrganizationService,
 } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { PolicyService } from "@bitwarden/common/admin-console/abstractions/policy/policy.service.abstraction";
@@ -37,6 +38,7 @@ import { UserId } from "@bitwarden/common/types/guid";
 import { ChangeLoginPasswordService } from "@bitwarden/common/vault/abstractions/change-login-password.service";
 import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
 import { FolderService } from "@bitwarden/common/vault/abstractions/folder/folder.service.abstraction";
+import { VaultSettingsService } from "@bitwarden/common/vault/abstractions/vault-settings/vault-settings.service";
 import { CipherType } from "@bitwarden/common/vault/enums";
 import { VaultMessages } from "@bitwarden/common/vault/enums/vault-messages.enum";
 import { buildCipherIcon } from "@bitwarden/common/vault/icon/build-cipher-icon";
@@ -154,6 +156,7 @@ export default class NotificationBackground {
     bgGetExcludedDomains: () => this.getExcludedDomains(),
     bgGetFolderData: () => this.getFolderData(),
     bgGetCollectionData: ({ message }) => this.getCollectionData(message),
+    bgGetDefaultItemOwner: () => this.getDefaultItemOwner(),
     bgGetOrgData: () => this.getOrgData(),
     bgNeverSave: ({ sender }) => this.withSenderTab(sender, (tab) => this.saveNever(tab)),
     bgOpenAddEditVaultItemPopout: ({ message, sender }) =>
@@ -196,6 +199,7 @@ export default class NotificationBackground {
     private intraprocessMessageSender: IntraprocessMessageSender,
     private messageListener: MessageListener,
     private fillCipherPolicy: FillCipherPolicy,
+    private vaultSettingsService: VaultSettingsService,
   ) {}
 
   init() {
@@ -1468,7 +1472,7 @@ export default class NotificationBackground {
     message: NotificationBackgroundExtensionMessage,
     senderTab: chrome.tabs.Tab,
   ) {
-    const { cipherId, organizationId, folder } = message;
+    const { cipherId, organizationId, folder, collectionIds } = message;
     const userId = await firstValueFrom(this.accountService.activeAccount$.pipe(getOptionalUserId));
     if (cipherId) {
       await this.openAddEditVaultItemPopout(senderTab, { cipherId });
@@ -1481,6 +1485,9 @@ export default class NotificationBackground {
       const cipherView = this.convertAddLoginQueueMessageToCipherView(queueItem);
       cipherView.organizationId = organizationId;
       cipherView.folderId = folder;
+      if (organizationId && collectionIds?.length) {
+        cipherView.collectionIds = collectionIds;
+      }
       if (userId && !(await this.fillCipherPolicy.canOfferSave(queueItem.data, userId))) {
         cipherView.login.password = "";
       }
@@ -1598,17 +1605,31 @@ export default class NotificationBackground {
   private async getCollectionData(
     message: NotificationBackgroundExtensionMessage,
   ): Promise<CollectionView[]> {
-    const collections = await firstValueFrom(
-      this.accountService.activeAccount$.pipe(
-        getUserId,
-        switchMap((userId) => this.collectionService.decryptedCollections$(userId)),
+    return await this.getWritableCollections(message?.orgId ?? "");
+  }
+
+  private async getWritableCollections(orgId: string): Promise<CollectionView[]> {
+    const activeUserId = await firstValueFrom(
+      this.accountService.activeAccount$.pipe(getOptionalUserId),
+    );
+    if (activeUserId == null || !orgId) {
+      return [];
+    }
+    return await firstValueFrom(
+      this.collectionService.decryptedCollections$(activeUserId).pipe(
         map((collections) =>
           collections.reduce<CollectionView[]>((acc, collection) => {
-            if (collection.organizationId === message?.orgId) {
+            if (
+              collection.organizationId === orgId &&
+              collection.assigned &&
+              !collection.readOnly
+            ) {
               acc.push({
                 id: collection.id,
                 name: collection.name,
                 organizationId: collection.organizationId,
+                type: collection.type,
+                isDefaultCollection: collection.isDefaultCollection,
               });
             }
             return acc;
@@ -1616,7 +1637,20 @@ export default class NotificationBackground {
         ),
       ),
     );
-    return collections;
+  }
+
+  private async getDefaultItemOwner(): Promise<{
+    organizationId: string | null;
+    collectionId: string | null;
+  }> {
+    const [organizationId, collectionId] = await Promise.all([
+      firstValueFrom(this.vaultSettingsService.defaultItemOrganizationId$),
+      firstValueFrom(this.vaultSettingsService.defaultItemCollectionId$),
+    ]);
+    return {
+      organizationId: organizationId ?? null,
+      collectionId: collectionId ?? null,
+    };
   }
 
   private async getWebVaultUrl(): Promise<string> {
@@ -1645,20 +1679,23 @@ export default class NotificationBackground {
     if (activeUserId == null) {
       return [];
     }
-    const organizations = await firstValueFrom(
-      this.organizationService.organizations$(activeUserId),
-    );
+    const [organizations, ownershipPolicies] = await Promise.all([
+      firstValueFrom(this.organizationService.organizations$(activeUserId)),
+      firstValueFrom(
+        this.policyService.policiesByType$(PolicyType.OrganizationDataOwnership, activeUserId),
+      ),
+    ]);
+    const policyOrgIds = new Set(ownershipPolicies.map((p) => p.organizationId));
 
-    return organizations
-      .filter((org) => org.enabled)
-      .map((org) => {
-        const { id, name, productTierType } = org;
-        return {
-          id,
-          name,
-          productTierType,
-        };
-      });
+    return organizations.filter(isConfirmedEnabledMemberOrg).map((org) => {
+      const { id, name, productTierType } = org;
+      return {
+        id,
+        name,
+        productTierType,
+        enforcesOwnershipPolicy: policyOrgIds.has(id),
+      };
+    });
   }
 
   /**

@@ -23,6 +23,7 @@ export type NotificationContainerProps = NotificationBarIframeInitData & {
   handleCloseNotification: (e: Event) => void;
   handleSaveAction: (e: Event) => void;
   handleEditOrUpdateAction: (e: Event) => void;
+  handleVaultChange?: (orgId: string) => void;
 } & {
   ciphers?: NotificationCipherData[];
   collections?: CollectionView[];
@@ -40,6 +41,7 @@ export function NotificationContainer({
   handleCloseNotification,
   handleEditOrUpdateAction,
   handleSaveAction,
+  handleVaultChange,
   ciphers,
   collections,
   folders,
@@ -75,6 +77,7 @@ export function NotificationContainer({
       }
       ${NotificationFooter({
         handleSaveAction,
+        handleVaultChange,
         collections,
         folders,
         i18n,

@@ -20,7 +20,7 @@ export type ButtonRowProps = {
     label?: string;
     options: Option[];
     handleSelectionUpdate?: (args: any) => void;
-    selectedSignal?: { set: (value: any) => void };
+    selectedSignal?: { get?: () => any; set: (value: any) => void };
   }[];
 };
 

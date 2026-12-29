@@ -1734,6 +1734,7 @@ export default class MainBackground {
       this.#intraprocessMessageSender,
       this.messageListener,
       this.fillCipherPolicy,
+      this.vaultSettingsService,
     );
 
     this.overlayNotificationsBackground = new OverlayNotificationsBackground(

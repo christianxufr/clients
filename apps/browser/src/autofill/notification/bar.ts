@@ -5,11 +5,17 @@ import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
 import type { FolderView } from "@bitwarden/common/vault/models/view/folder.view";
 
 import { NotificationCipherData } from "../content/components/cipher/types";
-import { CollectionView, I18n, OrgView } from "../content/components/common-types";
+import {
+  CollectionView,
+  defaultNoneSelectValue,
+  I18n,
+  OrgView,
+} from "../content/components/common-types";
 import { AtRiskNotification } from "../content/components/notification/at-risk-password/container";
 import { NotificationConfirmationContainer } from "../content/components/notification/confirmation/container";
 import { NotificationContainer } from "../content/components/notification/container";
 import { selectedCipher as selectedCipherSignal } from "../content/components/signals/selected-cipher";
+import { selectedCollection as selectedCollectionSignal } from "../content/components/signals/selected-collection";
 import { selectedFolder as selectedFolderSignal } from "../content/components/signals/selected-folder";
 import { selectedVault as selectedVaultSignal } from "../content/components/signals/selected-vault";
 
@@ -62,6 +68,7 @@ function getI18n() {
     never: chrome.i18n.getMessage("never"),
     newItem: chrome.i18n.getMessage("newItem"),
     nextSecurityTaskAction: chrome.i18n.getMessage("nextSecurityTaskAction"),
+    none: chrome.i18n.getMessage("none"),
     notificationAddDesc: chrome.i18n.getMessage("notificationAddDesc"),
     notificationAddSave: chrome.i18n.getMessage("notificationAddSave"),
     notificationChangeDesc: chrome.i18n.getMessage("notificationChangeDesc"),
@@ -255,9 +262,7 @@ async function initNotificationBar(message: NotificationBarWindowMessage) {
   }
 
   // Default scenario: add or update password
-  const orgId = selectedVaultSignal.get();
-
-  await Promise.all([
+  const [organizations, folders, ciphers, defaultOwner] = await Promise.all([
     new Promise<OrgView[]>((resolve) => sendPlatformMessage({ command: "bgGetOrgData" }, resolve)),
     new Promise<FolderView[]>((resolve) =>
       sendPlatformMessage({ command: "bgGetFolderData" }, resolve),
@@ -265,19 +270,78 @@ async function initNotificationBar(message: NotificationBarWindowMessage) {
     new Promise<NotificationCipherData[]>((resolve) =>
       sendPlatformMessage({ command: "bgGetDecryptedCiphers" }, resolve),
     ),
-    new Promise<CollectionView[]>((resolve) =>
-      sendPlatformMessage({ command: "bgGetCollectionData", orgId }, resolve),
+    new Promise<{ organizationId: string | null; collectionId: string | null }>((resolve) =>
+      sendPlatformMessage({ command: "bgGetDefaultItemOwner" }, (res) =>
+        resolve(res ?? { organizationId: null, collectionId: null }),
+      ),
     ),
-  ]).then(([organizations, folders, ciphers, collections]) => {
+  ]);
+
+  const sortedOrganizations = [...(organizations ?? [])].sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+  const policyOrganizations = sortedOrganizations.filter((o) => o.enforcesOwnershipPolicy);
+  const eligibleOrganizations =
+    policyOrganizations.length > 0 ? policyOrganizations : sortedOrganizations;
+
+  const resolvedOrgId =
+    defaultOwner?.organizationId &&
+    eligibleOrganizations.some((o) => o.id === defaultOwner.organizationId)
+      ? defaultOwner.organizationId
+      : personalVaultDisallowed && eligibleOrganizations.length
+        ? eligibleOrganizations[0].id
+        : defaultNoneSelectValue;
+
+  selectedVaultSignal.set(resolvedOrgId);
+
+  const fetchCollectionsForOrg = async (orgId: string): Promise<CollectionView[]> => {
+    if (!orgId || orgId === defaultNoneSelectValue) {
+      return [];
+    }
+    return await new Promise<CollectionView[]>((resolve) =>
+      sendPlatformMessage({ command: "bgGetCollectionData", orgId }, (res) => resolve(res ?? [])),
+    );
+  };
+
+  const resolveCollectionSelection = (orgId: string, cols: CollectionView[]): string => {
+    if (!orgId || orgId === defaultNoneSelectValue || !cols.length) {
+      return defaultNoneSelectValue;
+    }
+    if (cols.length === 1) {
+      return cols[0].id;
+    }
+    if (
+      defaultOwner?.collectionId &&
+      orgId === defaultOwner.organizationId &&
+      cols.some((c) => c.id === defaultOwner.collectionId)
+    ) {
+      return defaultOwner.collectionId;
+    }
+    const selectedOrg = sortedOrganizations.find((o) => o.id === orgId);
+    const orgEnforcesOwnershipPolicy =
+      selectedOrg?.enforcesOwnershipPolicy ??
+      (personalVaultDisallowed && policyOrganizations.length === 0);
+    if (orgEnforcesOwnershipPolicy) {
+      const defaultUserCollection = cols.find((c) => c.isDefaultCollection);
+      if (defaultUserCollection) {
+        return defaultUserCollection.id;
+      }
+    }
+    return defaultNoneSelectValue;
+  };
+
+  const collections = await fetchCollectionsForOrg(resolvedOrgId);
+  selectedCollectionSignal.set(resolveCollectionSelection(resolvedOrgId, collections));
+
+  const renderAddOrUpdateNotification = (currentCollections: CollectionView[]) => {
     notificationBarIframeInitData = {
       ...notificationBarIframeInitData,
-      organizations,
+      organizations: sortedOrganizations,
       folders,
       ciphers,
-      collections,
+      collections: currentCollections,
     };
 
-    // @TODO use context to avoid prop drilling
     return render(
       NotificationContainer({
         ...notificationBarIframeInitData,
@@ -289,11 +353,37 @@ async function initNotificationBar(message: NotificationBarWindowMessage) {
         handleCloseNotification,
         handleSaveAction,
         handleEditOrUpdateAction,
+        handleVaultChange,
         i18n,
       }),
       document.body,
     );
-  });
+  };
+
+  let vaultChangeRequestId = 0;
+
+  const handleVaultChange = (newOrgId: string) => {
+    const requestId = ++vaultChangeRequestId;
+    // Reset synchronously so a quick Save before collections load never uses a stale collection ID.
+    selectedCollectionSignal.set(defaultNoneSelectValue);
+    void fetchCollectionsForOrg(newOrgId)
+      .then((newCollections) => {
+        if (requestId !== vaultChangeRequestId || selectedVaultSignal.get() !== newOrgId) {
+          return;
+        }
+        selectedCollectionSignal.set(resolveCollectionSelection(newOrgId, newCollections));
+        renderAddOrUpdateNotification(newCollections);
+      })
+      .catch(() => {
+        if (requestId !== vaultChangeRequestId || selectedVaultSignal.get() !== newOrgId) {
+          return;
+        }
+        selectedCollectionSignal.set(defaultNoneSelectValue);
+        renderAddOrUpdateNotification([]);
+      });
+  };
+
+  renderAddOrUpdateNotification(collections);
 
   function handleEditOrUpdateAction(e: Event) {
     e.preventDefault();
@@ -321,11 +411,20 @@ function handleCloseNotification(e: Event) {
 function handleSaveAction(e: Event) {
   const selectedCipher = selectedCipherSignal.get();
   const selectedVault = selectedVaultSignal.get();
+  const selectedCollection = selectedCollectionSignal.get();
   const selectedFolder = selectedFolderSignal.get();
 
-  if (selectedVault.length > 1) {
+  const isOrgSelected =
+    selectedVault != null && selectedVault !== defaultNoneSelectValue && selectedVault.length > 1;
+  const hasSelectedCollection =
+    selectedCollection != null &&
+    selectedCollection !== defaultNoneSelectValue &&
+    selectedCollection.length > 1;
+
+  if (isOrgSelected) {
     openAddEditVaultItemPopout(e, {
       organizationId: selectedVault,
+      ...(hasSelectedCollection ? { collectionIds: [selectedCollection] } : {}),
       ...(selectedFolder?.length > 1 ? { folder: selectedFolder } : {}),
     });
     handleCloseNotification(e);
@@ -353,6 +452,7 @@ function openAddEditVaultItemPopout(
   options: {
     cipherId?: string;
     organizationId?: string;
+    collectionIds?: string[];
     folder?: string;
   },
 ) {

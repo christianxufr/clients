@@ -154,6 +154,7 @@ export type NotificationBackgroundExtensionMessage = {
   sender?: string;
   notificationType?: string;
   organizationId?: string;
+  collectionIds?: string[];
   fadeOutNotification?: boolean;
 };
 
@@ -168,6 +169,10 @@ export type NotificationBackgroundExtensionMessageHandlers = {
     message,
     sender,
   }: BackgroundOnMessageHandlerParams) => Promise<CollectionView[]>;
+  bgGetDefaultItemOwner: () => Promise<{
+    organizationId: string | null;
+    collectionId: string | null;
+  }>;
   bgCloseNotificationBar: ({ message, sender }: BackgroundOnMessageHandlerParams) => Promise<void>;
   bgOpenAtRiskPasswords: ({ message, sender }: BackgroundOnMessageHandlerParams) => Promise<void>;
   bgOpenChangePasswordUrl: ({ message, sender }: BackgroundOnMessageHandlerParams) => Promise<void>;

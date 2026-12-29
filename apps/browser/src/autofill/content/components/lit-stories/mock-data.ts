@@ -148,6 +148,7 @@ export const mockI18n = {
   newCard: "New card",
   newIdentity: "New identity",
   never: "Never",
+  none: "None",
   noItemsToShow: "No items to show",
   myVault: "My vault",
   notificationAddDesc: "Should Bitwarden remember this password for you?",

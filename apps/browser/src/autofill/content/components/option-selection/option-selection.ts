@@ -1,5 +1,5 @@
 import createEmotion from "@emotion/css/create-instance";
-import { html, LitElement, nothing } from "lit";
+import { html, LitElement, nothing, PropertyValues } from "lit";
 import { property, state } from "lit/decorators.js";
 
 import type { Theme } from "@bitwarden/common/platform/enums";
@@ -38,7 +38,7 @@ export class OptionSelection extends LitElement {
   handleSelectionUpdate?: (args: any) => void;
 
   @property({ attribute: false })
-  selectedSignal?: { set: (value: any) => void };
+  selectedSignal?: { get?: () => any; set: (value: any) => void };
 
   @state()
   private showMenu = false;
@@ -122,9 +122,25 @@ export class OptionSelection extends LitElement {
     return this;
   }
 
+  protected willUpdate(changedProperties: PropertyValues) {
+    if (changedProperties.has("options")) {
+      const signalValue = this.selectedSignal?.get?.();
+      const matchingOption =
+        signalValue != null ? this.options.find((o) => o.value === signalValue) : undefined;
+      if (matchingOption) {
+        this.selection = matchingOption;
+      } else if (!this.selection || !this.options.some((o) => o.value === this.selection?.value)) {
+        this.selection = getDefaultOption(this.options);
+      }
+    }
+  }
+
   render() {
     if (!this.selection) {
-      this.selection = getDefaultOption(this.options);
+      const signalValue = this.selectedSignal?.get?.();
+      this.selection =
+        (signalValue != null ? this.options.find((o) => o.value === signalValue) : undefined) ||
+        getDefaultOption(this.options);
     }
 
     return html`

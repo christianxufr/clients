@@ -22,6 +22,7 @@ export type NotificationFooterProps = {
   personalVaultIsAllowed: boolean;
   theme: Theme;
   handleSaveAction: (e: Event) => void;
+  handleVaultChange?: (orgId: string) => void;
 };
 
 export function NotificationFooter({
@@ -34,6 +35,7 @@ export function NotificationFooter({
   personalVaultIsAllowed,
   theme,
   handleSaveAction,
+  handleVaultChange,
 }: NotificationFooterProps) {
   const isChangeNotification = notificationType === NotificationTypes.Change;
   const isUnlockNotification = notificationType === NotificationTypes.Unlock;
@@ -59,6 +61,7 @@ export function NotificationFooter({
                 text: primaryButtonText,
               },
               personalVaultIsAllowed,
+              handleVaultChange,
               theme,
             })
           : nothing

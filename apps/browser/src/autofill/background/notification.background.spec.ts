@@ -4,7 +4,13 @@ import { BehaviorSubject, firstValueFrom, of, Subject } from "rxjs";
 import { CollectionService } from "@bitwarden/admin-console/common";
 import { OrganizationService } from "@bitwarden/common/admin-console/abstractions/organization/organization.service.abstraction";
 import { PolicyService } from "@bitwarden/common/admin-console/abstractions/policy/policy.service.abstraction";
+import { OrganizationUserStatusType, PolicyType } from "@bitwarden/common/admin-console/enums";
+import {
+  CollectionTypes,
+  CollectionView,
+} from "@bitwarden/common/admin-console/models/collections";
 import { Organization } from "@bitwarden/common/admin-console/models/domain/organization";
+import { Policy } from "@bitwarden/common/admin-console/models/domain/policy";
 import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
 import { AuthService } from "@bitwarden/common/auth/services/auth.service";
@@ -25,8 +31,15 @@ import {
 import { SelfHostedEnvironment } from "@bitwarden/common/platform/services/default-environment.service";
 import { ThemeStateService } from "@bitwarden/common/platform/theming/theme-state.service";
 import { mockAccountInfoWith } from "@bitwarden/common/spec";
-import { CipherId, UserId } from "@bitwarden/common/types/guid";
+import {
+  CipherId,
+  CollectionId,
+  OrganizationId,
+  PolicyId,
+  UserId,
+} from "@bitwarden/common/types/guid";
 import { ChangeLoginPasswordService } from "@bitwarden/common/vault/abstractions/change-login-password.service";
+import { VaultSettingsService } from "@bitwarden/common/vault/abstractions/vault-settings/vault-settings.service";
 import { CipherRepromptType } from "@bitwarden/common/vault/enums/cipher-reprompt-type";
 import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
 import { FolderView } from "@bitwarden/common/vault/models/view/folder.view";
@@ -110,6 +123,7 @@ describe("NotificationBackground", () => {
   const fido2Background = mock<Fido2Background>();
   fido2Background.shouldDeferVaultNotificationsForPasskeyUi.mockReturnValue(false);
   const changeLoginPasswordService = mock<ChangeLoginPasswordService>();
+  let vaultSettingsService: MockProxy<VaultSettingsService>;
 
   const userId = "testId" as UserId;
   const activeAccountSubject = new BehaviorSubject({
@@ -138,6 +152,13 @@ describe("NotificationBackground", () => {
       storedCipherPolicy.ciphersForUrl(...args),
     );
     fillCipherPolicy.canOfferSave.mockResolvedValue(true);
+    policyService.policyAppliesToUser$.mockReturnValue(of(false));
+    policyService.policiesByType$.mockReturnValue(of([]));
+    vaultSettingsService = mock<VaultSettingsService>();
+    Object.assign(vaultSettingsService, {
+      defaultItemOrganizationId$: of(null),
+      defaultItemCollectionId$: of(null),
+    });
     notificationBackground = new NotificationBackground(
       accountService,
       authService,
@@ -161,6 +182,7 @@ describe("NotificationBackground", () => {
       // Wired as `MainBackground` wires it, so ingest tagging is exercised rather than faked.
       new MessageListener(intraprocessMessageSender.messages$({ external$: externalMessages })),
       fillCipherPolicy,
+      vaultSettingsService,
     );
   });
 
@@ -302,19 +324,28 @@ describe("NotificationBackground", () => {
             id: "enabledOrg",
             name: "On",
             enabled: true,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
             productTierType: ProductTierType.Teams,
           } as Organization,
           {
             id: "disabledOrg",
             name: "Off",
             enabled: false,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
             productTierType: ProductTierType.Free,
           } as Organization,
         ]),
       );
 
       await expect(notificationBackground["getOrgData"]()).resolves.toEqual([
-        { id: "enabledOrg", name: "On", productTierType: ProductTierType.Teams },
+        {
+          id: "enabledOrg",
+          name: "On",
+          productTierType: ProductTierType.Teams,
+          enforcesOwnershipPolicy: false,
+        },
       ]);
     });
 
@@ -346,26 +377,188 @@ describe("NotificationBackground", () => {
             id: "firstEnabledOrg",
             name: "FirstOrg",
             enabled: true,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
             productTierType: ProductTierType.Teams,
           } as Organization,
           {
             id: "secondEnabledOrg",
             name: "SecondOrg",
             enabled: true,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
             productTierType: ProductTierType.Families,
           } as Organization,
           {
             id: "thirdDisabledOrg",
             name: "ThirdOrg",
             enabled: false,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
             productTierType: ProductTierType.Families,
           } as Organization,
         ]),
       );
 
       await expect(notificationBackground["getOrgData"]()).resolves.toEqual([
-        { id: "firstEnabledOrg", name: "FirstOrg", productTierType: ProductTierType.Teams },
-        { id: "secondEnabledOrg", name: "SecondOrg", productTierType: ProductTierType.Families },
+        {
+          id: "firstEnabledOrg",
+          name: "FirstOrg",
+          productTierType: ProductTierType.Teams,
+          enforcesOwnershipPolicy: false,
+        },
+        {
+          id: "secondEnabledOrg",
+          name: "SecondOrg",
+          productTierType: ProductTierType.Families,
+          enforcesOwnershipPolicy: false,
+        },
+      ]);
+    });
+
+    it("omits unconfirmed or non-member organizations", async () => {
+      organizationService.organizations$.mockReturnValue(
+        of([
+          {
+            id: "confirmedOrg",
+            name: "Confirmed",
+            enabled: true,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
+            productTierType: ProductTierType.Families,
+          } as Organization,
+          {
+            id: "invitedOrg",
+            name: "Invited",
+            enabled: true,
+            isMember: true,
+            status: OrganizationUserStatusType.Invited,
+            productTierType: ProductTierType.Families,
+          } as Organization,
+          {
+            id: "nonMemberOrg",
+            name: "NonMember",
+            enabled: true,
+            isMember: false,
+            status: OrganizationUserStatusType.Confirmed,
+            productTierType: ProductTierType.Families,
+          } as Organization,
+        ]),
+      );
+
+      await expect(notificationBackground["getOrgData"]()).resolves.toEqual([
+        {
+          id: "confirmedOrg",
+          name: "Confirmed",
+          productTierType: ProductTierType.Families,
+          enforcesOwnershipPolicy: false,
+        },
+      ]);
+    });
+
+    it("marks organizations enforcing OrganizationDataOwnership policy", async () => {
+      organizationService.organizations$.mockReturnValue(
+        of([
+          {
+            id: "org-alpha",
+            name: "Alpha",
+            enabled: true,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
+            productTierType: ProductTierType.Families,
+          } as Organization,
+          {
+            id: "org-zebra",
+            name: "Zebra",
+            enabled: true,
+            isMember: true,
+            status: OrganizationUserStatusType.Confirmed,
+            productTierType: ProductTierType.Enterprise,
+          } as Organization,
+        ]),
+      );
+      policyService.policiesByType$.mockReturnValue(
+        of([
+          {
+            id: "pol-1" as PolicyId,
+            organizationId: "org-zebra" as OrganizationId,
+            type: PolicyType.OrganizationDataOwnership,
+            enabled: true,
+          } as Policy,
+        ]),
+      );
+
+      await expect(notificationBackground["getOrgData"]()).resolves.toEqual([
+        {
+          id: "org-alpha",
+          name: "Alpha",
+          productTierType: ProductTierType.Families,
+          enforcesOwnershipPolicy: false,
+        },
+        {
+          id: "org-zebra",
+          name: "Zebra",
+          productTierType: ProductTierType.Enterprise,
+          enforcesOwnershipPolicy: true,
+        },
+      ]);
+    });
+  });
+
+  describe("getDefaultItemOwner and getCollectionData", () => {
+    it("returns stored default organization and collection IDs via bgGetDefaultItemOwner", async () => {
+      vaultSettingsService.defaultItemOrganizationId$ = of("org-1" as OrganizationId);
+      vaultSettingsService.defaultItemCollectionId$ = of("col-2" as CollectionId);
+
+      await expect(notificationBackground["getDefaultItemOwner"]()).resolves.toEqual({
+        organizationId: "org-1",
+        collectionId: "col-2",
+      });
+    });
+
+    it("returns writable collections including their type", async () => {
+      collectionService.decryptedCollections$.mockReturnValue(
+        of([
+          Object.assign(
+            new CollectionView({
+              id: "col-default" as CollectionId,
+              name: "My items",
+              organizationId: "org-1" as OrganizationId,
+            }),
+            {
+              assigned: true,
+              readOnly: false,
+              type: CollectionTypes.DefaultUserCollection,
+            },
+          ),
+          Object.assign(
+            new CollectionView({
+              id: "col-ro" as CollectionId,
+              name: "ReadOnly",
+              organizationId: "org-1" as OrganizationId,
+            }),
+            {
+              assigned: true,
+              readOnly: true,
+              type: CollectionTypes.SharedCollection,
+            },
+          ),
+        ]),
+      );
+
+      await expect(
+        notificationBackground["getCollectionData"]({
+          command: "bgGetCollectionData",
+          orgId: "org-1",
+        }),
+      ).resolves.toEqual([
+        {
+          id: "col-default",
+          name: "My items",
+          organizationId: "org-1",
+          type: CollectionTypes.DefaultUserCollection,
+          isDefaultCollection: true,
+        },
       ]);
     });
   });
@@ -3051,6 +3244,38 @@ describe("NotificationBackground", () => {
         const { cipher } = setAddEditCipherInfoSpy.mock.calls[0][0];
         expect(cipher.login.password).toBe("revealed");
         expect(openAddEditVaultItemPopoutSpy).toHaveBeenCalledWith(tab);
+      });
+
+      it("forwards organizationId and collectionIds into the draft cipher when both are provided", async () => {
+        sendMockExtensionMessage(
+          {
+            command: "bgOpenAddEditVaultItemPopout",
+            organizationId: "org-1",
+            collectionIds: ["col-2"],
+          },
+          sender,
+        );
+        await flushPromises();
+
+        const { cipher } = setAddEditCipherInfoSpy.mock.calls[0][0];
+        expect(cipher.organizationId).toBe("org-1");
+        expect(cipher.collectionIds).toEqual(["col-2"]);
+        expect(openAddEditVaultItemPopoutSpy).toHaveBeenCalledWith(tab);
+      });
+
+      it("ignores collectionIds when organizationId is omitted", async () => {
+        sendMockExtensionMessage(
+          {
+            command: "bgOpenAddEditVaultItemPopout",
+            collectionIds: ["col-2"],
+          },
+          sender,
+        );
+        await flushPromises();
+
+        const { cipher } = setAddEditCipherInfoSpy.mock.calls[0][0];
+        expect(cipher.organizationId).toBeUndefined();
+        expect(cipher.collectionIds).toEqual([]);
       });
     });
 

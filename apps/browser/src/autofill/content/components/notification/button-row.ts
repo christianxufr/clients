@@ -3,7 +3,14 @@ import { html } from "lit";
 import { ProductTierType } from "@bitwarden/common/billing/enums";
 import { Theme } from "@bitwarden/common/platform/enums";
 
-import { Option, OrgView, FolderView, I18n, CollectionView } from "../common-types";
+import {
+  CollectionView,
+  defaultNoneSelectValue,
+  FolderView,
+  I18n,
+  Option,
+  OrgView,
+} from "../common-types";
 import { Business, Family, Folder, User, CollectionShared } from "../icons";
 import { ButtonRow } from "../rows/button-row";
 import { selectedCollection as selectedCollectionSignal } from "../signals/selected-collection";
@@ -24,9 +31,6 @@ function getVaultIconByProductTier(productTierType?: ProductTierType): Option["i
   }
 }
 
-// Value represents default selector state outside of data-driven state
-const defaultNoneSelectValue = "0";
-
 export type NotificationButtonRowProps = {
   collections?: CollectionView[];
   folders?: FolderView[];
@@ -37,6 +41,7 @@ export type NotificationButtonRowProps = {
     isLoading?: boolean;
     handlePrimaryButtonClick: (args: any) => void;
   };
+  handleVaultChange?: (orgId: string) => void;
   personalVaultIsAllowed: boolean;
   theme: Theme;
 };
@@ -47,12 +52,16 @@ export function NotificationButtonRow({
   i18n,
   organizations,
   primaryButton,
+  handleVaultChange,
   personalVaultIsAllowed,
   theme,
 }: NotificationButtonRowProps) {
+  const currentSelectedVault = selectedVaultSignal.get();
+  const currentSelectedCollection = selectedCollectionSignal.get();
+
   const currentUserVaultOption: Option = {
     icon: User,
-    default: true,
+    default: currentSelectedVault === defaultNoneSelectValue,
     text: i18n.myVault,
     value: defaultNoneSelectValue,
   };
@@ -71,6 +80,7 @@ export function NotificationButtonRow({
             icon,
             text: name,
             value: id,
+            default: currentSelectedVault === id,
           },
         ];
       }, initialVaultOptions)
@@ -91,33 +101,36 @@ export function NotificationButtonRow({
       )
     : [];
 
-  const collectionOptions: Option[] = collections?.length
-    ? collections.reduce<Option[]>(
-        (options, { id, name }: any) => [
-          ...options,
+  const rawCollectionOptions: Option[] = collections?.length
+    ? collections.map(({ id, name }: CollectionView) => ({
+        icon: CollectionShared,
+        text: name,
+        value: id,
+        default: currentSelectedCollection === id,
+      }))
+    : [];
+
+  const collectionOptions: Option[] =
+    rawCollectionOptions.length > 1
+      ? [
           {
             icon: CollectionShared,
-            text: name,
-            value: id === null ? defaultNoneSelectValue : id,
-            default: id === null,
+            text: i18n.none,
+            value: defaultNoneSelectValue,
+            default:
+              currentSelectedCollection === defaultNoneSelectValue ||
+              !rawCollectionOptions.some((option) => option.default),
           },
-        ],
-        [],
-      )
-    : [];
+          ...rawCollectionOptions,
+        ]
+      : rawCollectionOptions;
 
   if (vaultOptions.length === 1) {
     selectedVaultSignal?.set(vaultOptions[0].value);
+  }
 
-    // If the individual vault is disabled by a vault policy,
-    // a collection selection is required
-    if (
-      !personalVaultIsAllowed &&
-      collections?.length &&
-      selectedCollectionSignal.get() === defaultNoneSelectValue
-    ) {
-      selectedCollectionSignal?.set(collections[0].id);
-    }
+  if (collectionOptions.length === 1 && selectedCollectionSignal.get() === defaultNoneSelectValue) {
+    selectedCollectionSignal?.set(collectionOptions[0].value);
   }
 
   return html`
@@ -132,6 +145,7 @@ export function NotificationButtonRow({
                 label: i18n.vault,
                 options: vaultOptions,
                 selectedSignal: selectedVaultSignal,
+                handleSelectionUpdate: handleVaultChange,
               },
             ]
           : []),

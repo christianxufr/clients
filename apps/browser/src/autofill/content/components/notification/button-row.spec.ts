@@ -2,6 +2,7 @@ import { ThemeTypes } from "@bitwarden/common/platform/enums";
 
 import { mockI18n } from "../lit-stories/mock-data";
 import { ButtonRow } from "../rows/button-row";
+import { selectedCollection } from "../signals/selected-collection";
 
 import { NotificationButtonRow } from "./button-row";
 
@@ -83,6 +84,73 @@ describe("NotificationButtonRow", () => {
       expect(
         selectButtons.find((dropdown: { id: string }) => dropdown.id === "organization"),
       ).toBeUndefined();
+    });
+  });
+
+  describe("collection options", () => {
+    it("prepends a localized None option marked default when multiple collections exist and signal is 0", () => {
+      (selectedCollection.get as jest.Mock).mockReturnValue("0");
+      NotificationButtonRow({
+        ...defaultProps,
+        i18n: { ...mockI18n, none: "None" },
+        collections: [
+          { id: "col-1", name: "Shared", organizationId: "org-1" },
+          { id: "col-2", name: "Bills", organizationId: "org-1" },
+        ],
+      });
+
+      const { selectButtons } = (ButtonRow as jest.Mock).mock.calls[0][0];
+      const collectionSelectButton = selectButtons.find(
+        (dropdown: { id: string }) => dropdown.id === "collection",
+      );
+
+      expect(
+        collectionSelectButton.options.map((o: { text: string; value: string }) => ({
+          text: o.text,
+          value: o.value,
+        })),
+      ).toEqual([
+        { text: "None", value: "0" },
+        { text: "Shared", value: "col-1" },
+        { text: "Bills", value: "col-2" },
+      ]);
+      expect(collectionSelectButton.options[0].default).toBe(true);
+      expect(collectionSelectButton.options[1].default).toBe(false);
+    });
+
+    it("marks the matching collection option as default when signal holds a collection id", () => {
+      (selectedCollection.get as jest.Mock).mockReturnValue("col-2");
+      NotificationButtonRow({
+        ...defaultProps,
+        i18n: { ...mockI18n, none: "None" },
+        collections: [
+          { id: "col-1", name: "Shared", organizationId: "org-1" },
+          { id: "col-2", name: "Bills", organizationId: "org-1" },
+        ],
+      });
+
+      const { selectButtons } = (ButtonRow as jest.Mock).mock.calls[0][0];
+      const collectionSelectButton = selectButtons.find(
+        (dropdown: { id: string }) => dropdown.id === "collection",
+      );
+
+      expect(collectionSelectButton.options[0].default).toBe(false);
+      expect(collectionSelectButton.options[2].default).toBe(true);
+    });
+
+    it("auto-selects and hides the dropdown when only one writable collection exists", () => {
+      (selectedCollection.get as jest.Mock).mockReturnValue("0");
+      NotificationButtonRow({
+        ...defaultProps,
+        i18n: { ...mockI18n, none: "None" },
+        collections: [{ id: "col-1", name: "Only", organizationId: "org-1" }],
+      });
+
+      const { selectButtons } = (ButtonRow as jest.Mock).mock.calls[0][0];
+      expect(
+        selectButtons.find((dropdown: { id: string }) => dropdown.id === "collection"),
+      ).toBeUndefined();
+      expect(selectedCollection.set).toHaveBeenCalledWith("col-1");
     });
   });
 });
